@@ -17,7 +17,16 @@ class RootNetworkProbe(
 ) {
     private val random = SecureRandom()
     fun dns(tcp: Boolean) {
-        for (name in listOf("scbh.yandex.net", "quasar.yandex.net", "quasar.yandex.ru")) {
+        for (
+            name in listOf(
+                "scbh.yandex.net",
+                "quasar.yandex.net",
+                "quasar.yandex.ru",
+                "scbh.yasmina.funtechservices.com",
+                "scbh.yasmina.yango.com",
+                "quasar.yasmina.yango.com",
+            )
+        ) {
             val response = exchange(name, 1, tcp)
             val addresses = DnsWire.ipv4Answers(response)
             require(addresses == listOf(resolver)) {

@@ -498,6 +498,9 @@ class EquasarHandler(http.server.BaseHTTPRequestHandler):
             "quasar.yandex.net",
             "quasar.yandex.ru",
             "scbh.yandex.net",
+            "quasar.yasmina.yango.com",
+            "scbh.yasmina.funtechservices.com",
+            "scbh.yasmina.yango.com",
         ):
             raise ValueError("Unknown upstream host")
         last = (None, b"")
@@ -1338,7 +1341,14 @@ class EquasarHandler(http.server.BaseHTTPRequestHandler):
             os.environ.get("PROXY_REGISTER") == "1"
             and urllib.parse.urlsplit(self.path).path.lower() == "/register"
             and (self.headers.get("Host") or UPSTREAM_HOST).split(":")[0].lower()
-            in ("quasar.yandex.net", "quasar.yandex.ru", "scbh.yandex.net")
+            in (
+                "quasar.yandex.net",
+                "quasar.yandex.ru",
+                "scbh.yandex.net",
+                "quasar.yasmina.yango.com",
+                "scbh.yasmina.funtechservices.com",
+                "scbh.yasmina.yango.com",
+            )
         )
         if not ALLOW_UPSTREAM and not register_only:
             self._drain_body()
@@ -1417,7 +1427,15 @@ class EquasarHandler(http.server.BaseHTTPRequestHandler):
 
 
 # --- встроенный DNS (Windows: dnsmasq там нет) ---
-DNS_NAMES = {b"quasar.yandex.net", b"quasar.yandex.ru", b"scbh.yandex.net"}
+# yasmina / MENA добавлены для дубайской региональной станции
+DNS_NAMES = {
+    b"quasar.yandex.net",
+    b"quasar.yandex.ru",
+    b"scbh.yandex.net",
+    b"quasar.yasmina.yango.com",
+    b"scbh.yasmina.funtechservices.com",
+    b"scbh.yasmina.yango.com",
+}
 DNS_UPSTREAMS = [("127.0.0.1", 53), ("1.1.1.1", 53), ("8.8.8.8", 53)]
 
 
