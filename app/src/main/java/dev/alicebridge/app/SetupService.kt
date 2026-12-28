@@ -291,7 +291,7 @@ class SetupService :
         }
     }
 
-    private suspend fun startSession(skipLastAddress: Boolean = false) {
+    private suspend fun startSession(skipLastAddress: Boolean = false, recovering: MidiTransfer? = null) {
         bindingSearch = false
         if (monitor?.isActive == true) return
         val saved = repository.state.value.session ?: return
@@ -302,6 +302,7 @@ class SetupService :
                 it.copy(
                     running = true,
                     hotspotReady = false,
+                    midiTransfer = null,
                     stationInfo = emptyMap(),
                     startupGate = StartupGate(),
                     phoneRoot = PhoneRootProgress(),
@@ -329,6 +330,10 @@ class SetupService :
                         return
                     }
                 }
+            }
+            MidiTransfer.start(saved, System.currentTimeMillis(), manualModeLabel() == "manual", recovering)?.let {
+                nextFileCheck = 0L
+                repository.updateMidi(null, it)
             }
             RootShell.validateIpv4(saved.resolver)
             if (saved.method == ConnectionMethod.DFROOT) {
@@ -503,6 +508,7 @@ class SetupService :
         repository.change {
             it.copy(
                 directMode = true,
+                midiTransfer = null,
                 busy = false,
                 running = true,
                 headline = "Алиса подключена по ADB",
@@ -691,6 +697,7 @@ class SetupService :
                         val reason = e.message.orEmpty()
                         val retry = ShizukuRouteRecovery.allowed(reason, routeRecoveryAttempts) && !stopRequested
                         if (retry) routeRecoveryAttempts++
+                        val transfer = repository.state.value.midiTransfer
                         cleanup()
                         repository.log(
                             "Shizuku",
@@ -715,7 +722,9 @@ class SetupService :
                             scope.launch {
                                 try {
                                     delay(1500)
-                                    owner.withLock { if (!stopRequested) startSession(skipLastAddress = true) }
+                                    owner.withLock {
+                                        if (!stopRequested) startSession(skipLastAddress = true, recovering = transfer)
+                                    }
                                 } finally {
                                     rootProcess.set(false)
                                 }
@@ -739,6 +748,7 @@ class SetupService :
                         repository.recordBackendFeedback(saved.id, data)
                         val message = data.optString("message")
                         showBackendStatus(data.optString("status"), message)
+                        val transfer = repository.state.value.midiTransfer
                         val platform = data.optString("platform")
                         if (platform.isNotEmpty() && saved.platform.isNotEmpty() && platform != saved.platform) {
                             repository.change {
@@ -747,6 +757,8 @@ class SetupService :
                                         "модель; дальнейшие операции не запускаются.",
                                 )
                             }
+                        } else if (transfer != null) {
+                            repository.updateMidi(transfer, transfer.observe(data, System.currentTimeMillis()))
                         } else {
                             val eventId = data.optLong("check_event_id")
                             val eventTime = (data.optDouble("check_event_time", 0.0) * 1000).toLong()
@@ -799,6 +811,7 @@ class SetupService :
                             }
                         }
                     } catch (e: Exception) {
+                        repository.state.value.midiTransfer?.let { repository.updateMidi(it, it.offline()) }
                         val message = "Статус сервера недоступен: ${e.message}. Сохранённый прогресс не означает " +
                             "завершение установки."
                         repository.change { it.copy(backend = message, backendStatus = "unreachable") }
@@ -875,6 +888,37 @@ class SetupService :
             }
         } catch (_: Exception) {}
     }
+    private var nextFileCheck = 0L
+
+    /** Only read local package metadata after a complete server-side transfer.
+     * The remote command is constant and contains no values from DNS, filenames or user input.
+     */
+    private fun checkMidiReceipt(client: StationAdb, liveVersion: String) {
+        val snapshot = repository.state.value
+        val transfer = snapshot.midiTransfer ?: return
+        if (liveVersion.isBlank() || snapshot.directMode || !snapshot.running) return
+        // The reducer may retain a version from server feedback when ADB returns a blank value.
+        val session = snapshot.session?.copy(currentVersion = liveVersion) ?: return
+        var midi = transfer.confirm(session)
+        val now = SystemClock.elapsedRealtime()
+        if (!midi.confirmed && midi.canCheckFile && session.adbRoot && now >= nextFileCheck) {
+            nextFileCheck = now + 15_000
+            val digest = runCatching {
+                client.shell(
+                    """
+                    for f in /cache/update* /bkupgrade/update* /data/update* /data/ota/* /data/updates/* /data/quasar/update*; do
+                        [ -f "${'$'}f" ] && [ ! -L "${'$'}f" ] || continue
+                        [ "${'$'}(stat -c %s "${'$'}f" 2>/dev/null)" = "173266432" ] || continue
+                        sha256sum "${'$'}f" 2>/dev/null | cut -d ' ' -f 1
+                    done
+                    """.trimIndent(),
+                ).output.lineSequence().map { it.trim() }.firstOrNull { it == MidiTransfer.MIDI_SHA256 }
+            }.getOrNull()
+            midi = midi.confirm(session, digest.orEmpty())
+        }
+        if (!stopRequested && midi != transfer) repository.updateMidi(transfer, midi)
+    }
+
     private var lastAgentStatus = 0L
     private fun verifyAdb(ip: String): Boolean {
         try {
@@ -899,7 +943,7 @@ class SetupService :
                 return false
             }
             val info = client.information()
-            if (bindingSearch) {
+            if (bindingSearch || repository.state.value.midiTransfer != null) {
                 val selected = repository.state.value.session ?: return false
                 require(ExistingStationMatch.matches(selected.platform, selected.modelId, info)) {
                     "Ответила другая модель колонки. Повторите поиск."
@@ -946,7 +990,10 @@ class SetupService :
                 lastAdbLog =
                     "connected:$ip"
             }
-            if (SystemClock.elapsedRealtime() - lastAgentStatus >
+            checkMidiReceipt(client, info["VERSION"].orEmpty())
+            if (stopRequested || stopping) return false
+            if (repository.state.value.profileAllowed &&
+                SystemClock.elapsedRealtime() - lastAgentStatus >
                 10_000
             ) {
                 lastAgentStatus = SystemClock.elapsedRealtime()
@@ -1042,6 +1089,7 @@ class SetupService :
                                     repository.change {
                                         it.copy(
                                             directMode = true,
+                                            midiTransfer = null,
                                             tools = it.tools.copy(
                                                 homeWifiPending = false,
                                                 homeWifiStatus = "Алиса подключена к домашней сети. Адрес: $ip. " +
@@ -1181,7 +1229,7 @@ class SetupService :
         iface = ""
         gateway = ""
         clientTraffic.clear()
-        repository.change { it.copy(running = false, hotspotReady = false, busy = false) }
+        repository.change { it.copy(running = false, hotspotReady = false, busy = false, midiTransfer = null) }
     }
     override fun onDestroy() {
         if (BridgeEvents.listener === this) BridgeEvents.listener = null

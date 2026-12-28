@@ -68,7 +68,11 @@ data class AppSnapshot(
     val directMode: Boolean = false,
     val homeLaunching: Boolean = false,
     val tools: ToolsSnapshot = ToolsSnapshot(),
-)
+    val midiTransfer: MidiTransfer? = null,
+) {
+    val profileAllowed: Boolean get() = midiTransfer == null ||
+        (running && !directMode && session?.let { midiTransfer.permits(it) } == true)
+}
 
 class SessionRepository(private val context: Context) {
     private val file = AtomicFile(File(context.filesDir, "alicebridge-v2-session.json"))
@@ -100,6 +104,37 @@ class SessionRepository(private val context: Context) {
         val next = SetupReducer.reduce(current, event)
         if (next != current) save(next)
     }
+
+    @Synchronized fun updateMidi(previous: MidiTransfer?, value: MidiTransfer) {
+        val snapshot = mutable.value
+        val current = snapshot.session ?: return
+        if (!current.isMidi ||
+            current.id != value.sessionId ||
+            previous != snapshot.midiTransfer ||
+            value == previous
+        ) {
+            return
+        }
+        val next = current.copy(
+            transferredBytes = value.sent,
+            totalBytes = value.size,
+            currentVersion = if (current.adbVerified ||
+                value.source.isBlank()
+            ) {
+                current.currentVersion
+            } else {
+                value.source
+            },
+            targetVersion = value.target,
+            lastEventKey = if (value.cycle > 0) "${value.server}:${value.cycle}" else "",
+        )
+        if (next != current) save(next)
+        change { it.copy(midiTransfer = value) }
+        if (previous == null || value.stage != previous.stage || value.cycle != previous.cycle) {
+            log("MIDI", "${value.title} · ${value.sent}/${value.size} · ${value.detail}")
+        }
+    }
+
     private var feedbackSignature = ""
     private var httpSignature = ""
 

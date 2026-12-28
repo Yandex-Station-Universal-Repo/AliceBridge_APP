@@ -44,9 +44,12 @@ class StationOperations(
     fun connected() {
         val tool = adb()?.tools ?: return
         repository.activeTools = tool
+        if (!repository.state.value.profileAllowed) return
         val key = tool.state.stationInfo.let { it["MAC"].orEmpty() + ":" + it["BOOT"].orEmpty() }
         if (key == ":" || key == handledBoot || job?.isActive == true || SystemClock.elapsedRealtime() < retryAt) return
         start("Проверяем состояние колонки") { tools ->
+            // The transfer may have restarted while this job was waiting for the session lock.
+            if (!repository.state.value.profileAllowed) return@start
             if (tools.readConfiguredProfile()) {
                 handledBoot = key
                 retries = 0
