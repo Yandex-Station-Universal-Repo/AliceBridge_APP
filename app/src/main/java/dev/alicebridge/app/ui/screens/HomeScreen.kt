@@ -27,6 +27,7 @@ import dev.alicebridge.app.ui.components.CardBox
 import dev.alicebridge.app.ui.components.CopyRow
 import dev.alicebridge.app.ui.components.Eyebrow
 import dev.alicebridge.app.ui.components.Heading
+import dev.alicebridge.app.ui.components.MidiProgress
 import dev.alicebridge.app.ui.theme.AbColors
 import dev.alicebridge.domain.ConnectionMethod
 import dev.alicebridge.domain.PhoneRootStage
@@ -252,30 +253,39 @@ fun ColumnScope.HomeScreen(
                 ).forEach { (name, result) -> ProbeRow(name, result) }
             }
             val waitingPermission = state.phoneRoot.stage == PhoneRootStage.WAITING_PERMISSION
-            Text(
-                if (state.busy || waitingPermission) {
-                    state.headline
-                } else {
-                    retailStep?.title ?: if (trafficWaiting) "Сеанс активен" else phaseTitle(session)
-                },
-                fontSize = 24.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                if (state.busy || waitingPermission) {
-                    state.detail
-                } else {
-                    retailStep?.detail
-                        ?: if (trafficWaiting) {
-                            "Запросы из сети телефона доходят до сервера. Продолжаем искать колонку по ADB; повторная проверка обновлений для этого не нужна."
-                        } else {
-                            phaseDetail(session)
-                        }
-                },
-                color = AbColors.Muted,
-                lineHeight = 23.sp,
-            )
-            if (session.totalBytes > 0) {
+            val transfer = state.midiTransfer
+            if (transfer == null ||
+                state.busy ||
+                waitingPermission ||
+                (session.phase == SetupPhase.WAITING_STATION && transfer.size <= 0 && !transfer.confirmed)
+            ) {
+                Text(
+                    if (state.busy || waitingPermission) {
+                        state.headline
+                    } else {
+                        retailStep?.title ?: if (trafficWaiting) "Сеанс активен" else phaseTitle(session)
+                    },
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (state.busy || waitingPermission) {
+                        state.detail
+                    } else {
+                        retailStep?.detail
+                            ?: if (trafficWaiting) {
+                                "Запросы из сети телефона доходят до сервера. Продолжаем искать колонку по ADB; повторная проверка обновлений для этого не нужна."
+                            } else {
+                                phaseDetail(session)
+                            }
+                    },
+                    color = AbColors.Muted,
+                    lineHeight = 23.sp,
+                )
+            }
+            if (transfer != null) {
+                MidiProgress(transfer)
+            } else if (session.totalBytes > 0) {
                 LinearProgressIndicator(
                     progress = { (session.transferredBytes.toFloat() / session.totalBytes).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth(),
@@ -293,14 +303,11 @@ fun ColumnScope.HomeScreen(
             if (session.targetVersion.isNotBlank()) {
                 Text("Целевая версия: ${session.targetVersion}", color = AbColors.Muted, fontSize = 13.sp)
             }
-            if (state.backend.isNotBlank()) {
+            val backendWarning = state.backendStatus in listOf("ambiguous", "stale", "unreachable", "tls_error")
+            if (state.backend.isNotBlank() && (transfer == null || backendWarning)) {
                 Text(
                     state.backend,
-                    color = if (state.backendStatus in listOf("ambiguous", "stale", "unreachable", "tls_error")) {
-                        AbColors.Peach
-                    } else {
-                        AbColors.Muted
-                    },
+                    color = if (backendWarning) AbColors.Peach else AbColors.Muted,
                     fontSize = 13.sp,
                 )
             }

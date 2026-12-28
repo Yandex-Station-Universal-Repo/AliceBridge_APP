@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.alicebridge.app.ui.components.FilledAction
+import dev.alicebridge.app.ui.components.MidiProgress
 import dev.alicebridge.app.ui.components.SectionLabel
 import dev.alicebridge.app.ui.components.ToolBadge
 import dev.alicebridge.app.ui.theme.AbColors
@@ -262,6 +263,9 @@ class ToolsActivity : ComponentActivity() {
                     contentPadding = PaddingValues(24.dp, 12.dp, 24.dp, 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    state.midiTransfer?.let { transfer ->
+                        item { Tile { MidiProgress(transfer) } }
+                    }
                     item {
                         Tile {
                             Text(
@@ -324,9 +328,8 @@ class ToolsActivity : ComponentActivity() {
                                     color = AbColors.Muted,
                                 )
                             }
-                            if (!tools.profileReady &&
-                                access.installers
-                            ) {
+                            val showProfileRetry = !tools.profileReady && state.midiTransfer?.confirmed != false
+                            if (showProfileRetry && access.installers) {
                                 Text(
                                     "Root подтверждён. Незавершённые проверки аналитики, fastfetch и маркеров профиля не блокируют установщики. Доступность Wi-Fi указана отдельно выше.",
                                     color = AbColors.Muted,
@@ -334,7 +337,7 @@ class ToolsActivity : ComponentActivity() {
                                     lineHeight = 20.sp,
                                 )
                             }
-                            if (!tools.profileReady) {
+                            if (showProfileRetry) {
                                 OutlinedButton(
                                     onClick = { command("PROFILE_RETRY") },
                                     enabled =
